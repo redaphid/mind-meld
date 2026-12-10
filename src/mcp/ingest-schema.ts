@@ -7,6 +7,9 @@
 import { z } from 'zod'
 import { normalizeText } from '../utils/text-encoding.js'
 
+// The width of sessions.title in Postgres.
+export const SESSION_TITLE_MAX = 500
+
 const IngestMessageSchema = z.object({
   externalId: z.string(),
   role: z.string(),
@@ -48,7 +51,11 @@ export const IngestPayloadSchema = z.object({
   }),
   session: z.object({
     externalId: z.string(),
-    title: z.string(),
+    // sessions.title is varchar(500). A longer title (a Vikunja task whose
+    // name runs a paragraph) failed the upsert, so the conversation was never
+    // ingested and its sync retried it every five minutes, forever. Cut by
+    // code point, the unit Postgres counts, so an emoji is never split.
+    title: z.string().transform(title => Array.from(title).slice(0, SESSION_TITLE_MAX).join('')),
     startedAt: z.string().transform(s => new Date(s)),
     endedAt: z.string().transform(s => new Date(s)).optional(),
   }),
