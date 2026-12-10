@@ -50,3 +50,22 @@ describe('when a complete chronological snapshot is provided', () => {
   beforeEach(() => { accepted = IngestPayloadSchema.safeParse(complete).success })
   it('accepts it', () => { expect(accepted).toBe(true) })
 })
+
+describe('when a session title runs past the width of sessions.title', () => {
+  // The lighthouse keeper's log never ends a sentence; the column does.
+  const confession = 'The lamp was lit again tonight, and again nobody came; ' + '🌊'.repeat(600)
+  let title: string
+  beforeEach(() => {
+    const parsed = IngestPayloadSchema.parse({ ...complete, session: { ...complete.session, title: confession } })
+    title = parsed.session.title
+  })
+  it('keeps the first 500 characters', () => { expect(Array.from(title)).toHaveLength(500) })
+  it('starts where the keeper started', () => { expect(title.startsWith('The lamp was lit again tonight')).toBe(true) })
+  it('never splits a wave in half', () => { expect(title.endsWith('🌊')).toBe(true) })
+})
+
+describe('when a session title fits', () => {
+  let title: string
+  beforeEach(() => { title = IngestPayloadSchema.parse(complete).session.title })
+  it('leaves it alone', () => { expect(title).toBe('The Kraken') })
+})
