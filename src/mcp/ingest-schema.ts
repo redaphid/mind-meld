@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { normalizeText } from '../utils/text-encoding.js'
 
 // The width of sessions.title in Postgres.
-export const SESSION_TITLE_MAX = 500
+const SESSION_TITLE_MAX = 500
 
 const IngestMessageSchema = z.object({
   externalId: z.string(),
