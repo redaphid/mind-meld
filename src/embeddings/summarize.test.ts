@@ -352,3 +352,94 @@ describe("generateTitle", () => {
     await expect(generateTitle("[USER]: why does the worker restart")).resolves.toBeNull();
   });
 });
+
+describe("when SUMMARIZE_URL names an OpenAI-compatible server", () => {
+  const summarizeUrl = "http://summarizer.test:5153/v1";
+  const summary = "A genuine summary of the conversation. ".repeat(10);
+  let summarize: typeof import("./summarize.js");
+  let completion: { content: string; finish_reason: string };
+
+  beforeEach(async () => {
+    completion = { content: summary, finish_reason: "stop" };
+    vi.stubEnv("SUMMARIZE_URL", summarizeUrl);
+    vi.stubEnv("SUMMARIZE_MODEL", "qwen-test-wandering-heron");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          choices: [
+            {
+              message: { content: completion.content, reasoning_content: "" },
+              finish_reason: completion.finish_reason,
+            },
+          ],
+          usage: { prompt_tokens: 40, completion_tokens: 30 },
+        }),
+      ),
+    );
+    vi.resetModules();
+    summarize = await import("./summarize.js");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  const request = () => {
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    return { url: String(url), body: JSON.parse(String(init?.body)) };
+  };
+
+  describe("when a chunk is summarized", () => {
+    let result: string;
+
+    beforeEach(async () => {
+      result = await summarize.summarizeChunk("text", true);
+    });
+
+    it("returns the completion's content", () => {
+      expect(result).toBe(summary.trim());
+    });
+
+    it("posts to its chat completions endpoint", () => {
+      expect(request().url).toBe(`${summarizeUrl}/chat/completions`);
+    });
+
+    it("asks for the configured model with thinking switched off", () => {
+      expect(request().body).toEqual(
+        expect.objectContaining({
+          model: "qwen-test-wandering-heron",
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+      );
+    });
+
+    it("caps output with max_tokens", () => {
+      expect(request().body.max_tokens).toBe(3072);
+    });
+  });
+
+  describe("when the title runs into the token cap", () => {
+    let title: string | null;
+
+    beforeEach(async () => {
+      completion = { content: "A title that never got to", finish_reason: "length" };
+      title = await summarize.generateTitle("transcript");
+    });
+
+    it("discards it", () => {
+      expect(title).toBeNull();
+    });
+  });
+
+  describe("when the model check runs", () => {
+    beforeEach(async () => {
+      await summarize.ensureSummarizeModel();
+    });
+
+    it("asks Ollama nothing", () => {
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -86,7 +86,7 @@ export const OllamaCard = ({ system }) => {
       <div class="m" style="margin-top:12px;font-size:12px">
         <span class="faint">configured</span>
         <span class="mono">${o.configured.embedding}</span>
-        <span class="mono">${o.configured.summarize}</span>
+        <span class="mono">${o.configured.summarize}${o.configured.summarizeUrl ? ` via ${o.configured.summarizeUrl}` : ''}</span>
       </div>
 
       <div class="faint" style="font-size:12px;margin-top:12px">
