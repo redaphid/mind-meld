@@ -1158,11 +1158,10 @@ paths:
         suspiciously large `pending`, check that nothing has re-inlined a looser
         copy of the predicate.
 
-        `pending` and the default window's `arrived` come from the same
-        background count cache as `/status`, refreshed every five minutes, and
-        `countsAsOf` says when they were taken. Until the first count lands
-        after startup the response is only `{ status: 'ok', countsAsOf: null }`.
-        A non-default `minutes` scans `messages` for its arrivals on the request.
+        `pending` comes from the same background count cache as `/status`,
+        refreshed five minutes after each pass ends, and `countsAsOf` says when
+        it was taken. Until the first count lands after startup the response is
+        only `{ status: 'ok', countsAsOf: null }`.
 
         `summariesPending` excludes sessions that ended within the last 30
         minutes: re-summarizing a live conversation as it grows is waste, so the
@@ -1196,7 +1195,7 @@ paths:
                   countsAsOf:
                     type: [string, 'null']
                     format: date-time
-                    description: When the cached `pending` and default-window `arrived` were counted.
+                    description: When the cached `pending` was counted.
                   state:
                     type: string
                     enum: [caught-up, draining, holding, falling-behind, summarizing, stalled]
@@ -1787,10 +1786,10 @@ components:
           format: date-time
           description: |
             When `totals`, `pendingEmbeddings.messages` and
-            `vectorisedMessages` were counted. Each is a full scan of `messages`, too slow to run per
-            request, so the server recounts them in the background every five
-            minutes and serves the last result. Null until the first count
-            lands after startup.
+            `vectorisedMessages` were counted. Each scans all of `messages`,
+            too slow to run per request, so the server recounts them in the
+            background, five minutes after each pass ends, and serves the last
+            result. Null until the first count lands after startup.
         quarantined:
           type: integer
           description: |

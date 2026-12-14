@@ -1,18 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 vi.mock('../db/postgres.js', () => ({ query: vi.fn() }))
-vi.mock('./queue-counts.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./queue-counts.js')>()),
-  queueCounts: vi.fn(),
-}))
+vi.mock('./queue-counts.js', () => ({ queueCounts: vi.fn() }))
 
 import { query } from '../db/postgres.js'
 import { pendingSessionsCount } from '../embeddings/pending.js'
-import { queueCounts, DEFAULT_WINDOW_MINUTES } from './queue-counts.js'
+import { queueCounts } from './queue-counts.js'
 import {
   summarizeThroughput,
   clampWindow,
   getThroughput,
+  DEFAULT_WINDOW_MINUTES,
 } from './throughput.js'
 
 const NOW = new Date('2026-08-02T12:00:00.000Z')
@@ -211,7 +209,6 @@ describe('getThroughput', () => {
       totals: { projects: 3, sessions: 30, messages: 9000, embeddings: 9000 },
       pendingMessages: 500,
       vectorisedMessages: 4000,
-      arrivedInWindow: 60,
       countsAsOf: '2026-08-02T11:58:00.000Z',
     })
   })
@@ -223,8 +220,8 @@ describe('getThroughput', () => {
     expect(query).not.toHaveBeenCalled()
   })
 
-  it('maps cached pending and arrivals, then total, embedded, summaries-pending and summarized', async () => {
-    counts('9000', '300', '42', '7')
+  it('maps cached pending, then total, embedded, arrived, summaries-pending and summarized', async () => {
+    counts('9000', '300', '60', '42', '7')
 
     const r = await getThroughput(60)
     if (r.countsAsOf === null) throw new Error('expected a report')
@@ -237,24 +234,24 @@ describe('getThroughput', () => {
     expect(r.countsAsOf).toBe('2026-08-02T11:58:00.000Z')
   })
 
-  it('never scans messages on the request path at the default window', async () => {
-    counts('0', '0', '0', '0')
+  it('takes pending from the cache, never from a scan on the request path', async () => {
+    counts('0', '0', '0', '0', '0')
 
     await getThroughput(60)
 
     const issued = vi.mocked(query).mock.calls.map(([text]) => String(text))
-    expect(issued.filter((text) => /FROM messages/.test(text))).toEqual([])
+    expect(issued.filter((text) => /FROM messages m/.test(text))).toEqual([])
     expect(issued).toContain(pendingSessionsCount('convo-sessions').sql)
   })
 
   it('passes the window to the database as well as into the arithmetic', async () => {
-    counts('12', '0', '0', '0', '0')
+    counts('0', '0', '12', '0', '0')
 
     const r = await getThroughput(15)
     if (r.countsAsOf === null) throw new Error('expected a report')
 
-    // A window the cache does not hold pays for its own arrivals scan, and
-    // every windowed query is parameterised with the window the rates use.
+    // Every windowed query must be parameterised with the same window the
+    // rates are divided by — including the session-summary one.
     const windowed = vi
       .mocked(query)
       .mock.calls.filter(([text]) => String(text).includes("minutes')::interval"))
@@ -268,11 +265,10 @@ describe('getThroughput', () => {
       totals: { projects: 3, sessions: 30, messages: 9000, embeddings: 9000 },
       pendingMessages: 0,
       vectorisedMessages: 0,
-      arrivedInWindow: 0,
       countsAsOf: '2026-08-02T11:58:00.000Z',
     })
     const mocked = vi.mocked(query)
-    for (let i = 0; i < 4; i++) mocked.mockResolvedValueOnce({ rows: [] } as any)
+    for (let i = 0; i < 5; i++) mocked.mockResolvedValueOnce({ rows: [] } as any)
 
     const r = await getThroughput(60)
     if (r.countsAsOf === null) throw new Error('expected a report')

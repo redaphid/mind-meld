@@ -1,6 +1,6 @@
 import { query } from '../db/postgres.js'
 import { pendingSessionsCount } from '../embeddings/pending.js'
-import { queueCounts, countRows, arrivedCount, DEFAULT_WINDOW_MINUTES } from './queue-counts.js'
+import { queueCounts } from './queue-counts.js'
 
 // Is the embedding queue actually being worked off, and when does it end?
 //
@@ -146,6 +146,8 @@ export const summarizeThroughput = (input: {
   }
 }
 
+export const DEFAULT_WINDOW_MINUTES = 60
+
 // A window shorter than a few minutes reads noise as a trend, and one longer
 // than a day averages away the thing you opened the dashboard to see.
 export const clampWindow = (minutes: unknown): number => {
@@ -178,16 +180,10 @@ export const getThroughput = async (
   const counts = queueCounts()
   if (!counts) return { countsAsOf: null }
 
-  // The cache holds arrivals for the default window only; any other window
-  // pays for its own scan.
-  const arrived =
-    windowMinutes === DEFAULT_WINDOW_MINUTES
-      ? counts.arrivedInWindow
-      : await countRows(arrivedCount(windowMinutes))
-
   const [
     embeddedTotal,
     embeddedInWindow,
+    arrivedInWindow,
     summariesPending,
     summarizedInWindow,
   ] = await Promise.all([
@@ -198,6 +194,13 @@ export const getThroughput = async (
       `SELECT COUNT(*) as count FROM embeddings
        WHERE chroma_collection = 'convo-messages'
          AND created_at > now() - ($1 || ' minutes')::interval`,
+      [String(windowMinutes)]
+    ),
+    // A range read on idx_messages_created_at_text (init-db/030).
+    query<{ count: string }>(
+      `SELECT COUNT(*) as count FROM messages
+       WHERE created_at > now() - ($1 || ' minutes')::interval
+         AND content_text IS NOT NULL AND LENGTH(content_text) > 10`,
       [String(windowMinutes)]
     ),
     (() => {
@@ -227,7 +230,7 @@ export const getThroughput = async (
       pending: counts.pendingMessages,
       embeddedTotal: n(embeddedTotal),
       embeddedInWindow: n(embeddedInWindow),
-      arrivedInWindow: arrived,
+      arrivedInWindow: n(arrivedInWindow),
       summariesPending: n(summariesPending),
       summarizedInWindow: n(summarizedInWindow),
       windowMinutes,

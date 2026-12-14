@@ -10,7 +10,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { hostHeaderValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js'
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { query, closePool } from '../db/postgres.js'
+import { query, closePool, onReadPath } from '../db/postgres.js'
 import { runMigrations } from '../db/migrations.js'
 import { searchWithDiagnostics, UnknownDataClassError } from './search.js'
 import {
@@ -78,6 +78,9 @@ const ALLOWED_HOSTS = [
 const app = express()
 app.use(hostHeaderValidation(ALLOWED_HOSTS))
 app.use(express.json({ limit: '10mb' }))
+// GETs read; writes and the ingestion a POST starts keep the main pool, so a
+// pile of dashboard reads can never take the connections ingestion needs.
+app.use((req: any, _res: any, next: any) => (req.method === 'GET' ? onReadPath(next) : next()))
 
 // The browser UI. The dedicated `ui` service (src/ui/server.ts, its own
 // container) is the front door for the public hostname; this copy stays so the
