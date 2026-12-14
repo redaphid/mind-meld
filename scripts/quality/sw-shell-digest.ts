@@ -26,9 +26,10 @@
  * committed digest. What is committed is still exactly what is served.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publicJsUrls } from '../../src/quality/public-js.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SW_SOURCE_PATH = 'public/sw.js';
@@ -71,20 +72,6 @@ const hashAsset = (buffer: Buffer): string => {
   return createHash('sha256').update(body).digest('hex');
 };
 
-/** Every .js under public/js, as the URL sw.js would have to list. */
-const publicJsUrls = (): string[] => {
-  const walk = (dir: string): string[] =>
-    readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
-      if (entry.name === 'vendor') return [];
-      const child = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) return walk(child);
-      return entry.name.endsWith('.js') && !entry.name.endsWith('.test.js') ? [child] : [];
-    });
-  return walk('public/js')
-    .map((repoPath) => repoPath.replace(/^public/, ''))
-    .sort();
-};
-
 const source = readFileSync(join(ROOT, SW_SOURCE_PATH), 'utf8');
 const version = parseVersion(source);
 const shell = parseShell(source);
@@ -108,7 +95,7 @@ if (dead.length > 0) {
 }
 
 const listed = new Set(shell);
-const unlisted = publicJsUrls().filter((url) => !listed.has(url));
+const unlisted = publicJsUrls(ROOT).filter((url) => !listed.has(url));
 if (unlisted.length > 0) {
   fail(`${unlisted.length} module(s) under public/js are missing from SHELL in ${SW_SOURCE_PATH}:`);
   for (const url of unlisted) console.error(`  ${url}`);
