@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const query = vi.fn()
-vi.mock('../db/postgres.js', () => ({ query: (...args: unknown[]) => query(...args) }))
+vi.mock('../db/postgres.js', () => ({
+  query: (...args: unknown[]) => query(...args),
+  offReadPath: <T>(fn: () => T): T => fn(),
+}))
 vi.mock('../config.js', () => ({
   config: { machine: 'test-machine', logs: { retentionDays: 14 } },
 }))

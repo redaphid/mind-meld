@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import pg from 'pg';
 import { config } from '../config.js';
 import { flagAutomated } from '../embeddings/automated-flags.js';
@@ -6,35 +7,61 @@ import { canonicalizeProjectPath, findEquivalentIn, isWindowsHostOs } from '../u
 
 const { Pool } = pg;
 
+const newPool = (extra: pg.PoolConfig) => {
+  const created = new Pool({
+    host: config.postgres.host,
+    port: config.postgres.port,
+    user: config.postgres.user,
+    password: config.postgres.password,
+    database: config.postgres.database,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 2000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    ...extra,
+  });
+  created.on('error', (err) => {
+    console.error('Unexpected PostgreSQL pool error:', err);
+  });
+  return created;
+};
+
 let pool: pg.Pool | null = null;
 
 export function getPool(): pg.Pool {
-  if (!pool) {
-    pool = new Pool({
-      host: config.postgres.host,
-      port: config.postgres.port,
-      user: config.postgres.user,
-      password: config.postgres.password,
-      database: config.postgres.database,
-      max: 20,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 2000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10000,
-    });
-
-    pool.on('error', (err) => {
-      console.error('Unexpected PostgreSQL pool error:', err);
-    });
-  }
+  if (!pool) pool = newPool({ max: 20 });
   return pool;
 }
+
+// Dashboard reads get a pool of their own, with a statement timeout.
+//
+// They once shared the one above with ingestion. A dashboard poll the browser
+// had given up on kept its query running, the next poll stacked another, and
+// with 33 of them active POST /api/sync failed in 2s with "timeout exceeded
+// when trying to connect". A separate pool caps how many connections reads can
+// hold; the timeout ends the ones nobody is waiting for.
+const readPath = new AsyncLocalStorage<true>();
+let readPool: pg.Pool | null = null;
+
+const getReadPool = (): pg.Pool => {
+  if (!readPool)
+    readPool = newPool({ max: 8, statement_timeout: config.postgres.readStatementTimeoutMs });
+  return readPool;
+};
+
+// Every query issued while `fn` runs, however deep, goes to the read pool.
+export const onReadPath = <T>(fn: () => T): T => readPath.run(true, fn);
+
+// Background writers a GET merely wakes (the search log's drain, the log
+// sink's flush) inherit the GET's async context. They step out with this, so
+// their writes keep the main pool and its lack of a statement timeout.
+export const offReadPath = <T>(fn: () => T): T => readPath.exit(fn);
 
 export async function query<T extends pg.QueryResultRow>(
   text: string,
   params?: unknown[]
 ): Promise<pg.QueryResult<T>> {
-  const pool = getPool();
+  const pool = readPath.getStore() ? getReadPool() : getPool();
   const start = Date.now();
   const result = await pool.query<T>(text, params);
   const duration = Date.now() - start;
@@ -72,6 +99,10 @@ export async function closePool(): Promise<void> {
   if (pool) {
     await pool.end();
     pool = null;
+  }
+  if (readPool) {
+    await readPool.end();
+    readPool = null;
   }
 }
 

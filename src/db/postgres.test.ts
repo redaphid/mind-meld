@@ -1,15 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { poolQuery, clientQuery, clientRelease } = vi.hoisted(() => ({
+const { poolQuery, clientQuery, clientRelease, queriedPools } = vi.hoisted(() => ({
   poolQuery: vi.fn(),
   clientQuery: vi.fn(),
   clientRelease: vi.fn(),
+  queriedPools: [] as Record<string, unknown>[],
 }))
 
 vi.mock('pg', () => ({
   default: {
     Pool: class {
-      query = poolQuery
+      options: Record<string, unknown>
+      constructor(options: Record<string, unknown>) {
+        this.options = options
+      }
+      query = (...args: unknown[]) => {
+        queriedPools.push(this.options)
+        return poolQuery(...args)
+      }
       on() {}
       connect = async () => ({ query: clientQuery, release: clientRelease })
       end = async () => {}
@@ -17,7 +25,7 @@ vi.mock('pg', () => ({
   },
 }))
 
-const { queries, transaction, closePool } = await import('./postgres.js')
+const { queries, transaction, closePool, query, onReadPath } = await import('./postgres.js')
 const { config } = await import('../config.js')
 
 beforeEach(() => {
@@ -381,5 +389,74 @@ describe('upsertSession parameter mapping', () => {
     expect(params[1]).toBe('sess-1')
     expect(params[2]).toBe('Warmup ping')
     expect(params[9]).toBe('D:\\mechs\\chat')
+  })
+})
+
+describe('the read path', () => {
+  describe('when a query runs inside onReadPath', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      await onReadPath(() => query('SELECT 1'))
+    })
+
+    it('goes to a small pool whose statements time out', () => {
+      expect(queriedPools[0]).toMatchObject({
+        max: 8,
+        statement_timeout: config.postgres.readStatementTimeoutMs,
+      })
+    })
+  })
+
+  describe('when a GET wakes the search log', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      const { createSearchLog } = await import('../mcp/search-log.js')
+      const log = createSearchLog({
+        insert: async () => void (await query('INSERT INTO search_log DEFAULT VALUES')),
+        capacity: 10,
+        enabled: true,
+      })
+      onReadPath(() =>
+        log.record({
+          kind: 'follow-up',
+          at: new Date(),
+          caller: { key: 'rest:anon', transport: 'rest', client: 'test' },
+          tool: 'getSession',
+          request: { sessionId: 1 },
+          target: { sessionId: 1 },
+          list: null,
+        })
+      )
+      await log.flushed()
+    })
+
+    it('writes its rows on the main pool', () => {
+      expect(queriedPools.map(p => p.max)).toEqual([20])
+    })
+  })
+
+  describe('when a GET flushes the log sink', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      const sink = await import('../logging/db-sink.js')
+      sink.startDbLogSink('mcp')
+      sink.enqueue({ seq: 0, timestamp: '2026-12-14T00:00:00.000Z', level: 'log', message: 'hi' })
+      await onReadPath(() => sink.flushLogs())
+    })
+
+    it('writes and prunes on the main pool', () => {
+      expect(new Set(queriedPools.map(p => p.max))).toEqual(new Set([20]))
+    })
+  })
+
+  describe('when a query runs outside it', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      await query('SELECT 1')
+    })
+
+    it('goes to the main pool, with no statement timeout', () => {
+      expect([queriedPools[0].max, queriedPools[0].statement_timeout]).toEqual([20, undefined])
+    })
   })
 })

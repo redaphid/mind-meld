@@ -74,6 +74,7 @@ export const getEmbeddingSeries = async (windowMinutes: number): Promise<Embeddi
          ($2 || ' minutes')::interval
        ) AS at
      ),
+     -- A range read on idx_messages_created_at_text (init-db/030).
      arrived AS (
        SELECT date_bin(($2 || ' minutes')::interval, created_at, TIMESTAMPTZ 'epoch') AS at,
               COUNT(*) AS n

@@ -286,6 +286,24 @@ for a long-context server changes stored chunking and needs a benchmark first.
 - A summarizing queue looks stalled to message-rate metrics; see #109/#111 and
   the ranked verdicts in `throughput.ts`.
 
+## Dashboard reads cannot starve ingestion
+
+Every GET handler in `mcp` runs on its own small Postgres pool (`onReadPath`
+in `src/db/postgres.ts`, max 8) with a `statement_timeout` of
+`MINDMELD_READ_STATEMENT_TIMEOUT_MS` (30s, the UI proxy's own timeout). Writes,
+POSTs and the ingestion a POST starts keep the main pool. The read path is an
+async context, so background work a GET wakes inherits it: a writer that a GET
+can start (the search log's drain, the log sink's flush) wraps itself in
+`offReadPath`, or its inserts land on the read pool and fail when reads fill it. Before this, polls the
+browser had abandoned kept their scans running, 33 piled up, and
+`POST /api/sync` failed with "timeout exceeded when trying to connect".
+
+Nothing a poll reads may scan all of `messages`. The counts that must
+(`totals`, pending and vectorised messages) come from the background cache in
+`src/mcp/queue-counts.ts`, recounted five minutes after each pass ends and
+served with `countsAsOf`; they are null until the first pass after startup.
+Arrival windows read `idx_messages_created_at_text` (init-db/030).
+
 ## Standing ingestion down (giving the GPU back)
 
 Embedding and summarization hold an Ollama slot for minutes at a time, and until
