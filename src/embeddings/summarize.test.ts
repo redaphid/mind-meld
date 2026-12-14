@@ -460,3 +460,59 @@ describe("when SUMMARIZE_URL names an OpenAI-compatible server", () => {
     });
   });
 });
+
+describe("when the model check runs against Ollama", () => {
+  let summarize: typeof import("./summarize.js");
+  let showStatus: number;
+
+  beforeEach(async () => {
+    vi.stubEnv("SUMMARIZE_URL", "");
+    vi.stubEnv("SUMMARIZE_MODEL", "qwen-test-patient-otter");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).endsWith("/api/show")
+          ? new Response("{}", { status: showStatus })
+          : Response.json({ status: "success" }),
+      ),
+    );
+    vi.resetModules();
+    summarize = await import("./summarize.js");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  const asked = () =>
+    vi.mocked(fetch).mock.calls.map(([url, init]) => [
+      new URL(String(url)).pathname,
+      JSON.parse(String(init?.body)).name,
+    ]);
+
+  describe("and the model is missing", () => {
+    beforeEach(async () => {
+      showStatus = 404;
+      await summarize.ensureSummarizeModel();
+    });
+
+    it("pulls it", () => {
+      expect(asked()).toEqual([
+        ["/api/show", "qwen-test-patient-otter"],
+        ["/api/pull", "qwen-test-patient-otter"],
+      ]);
+    });
+  });
+
+  describe("and the model is present", () => {
+    beforeEach(async () => {
+      showStatus = 200;
+      await summarize.ensureSummarizeModel();
+    });
+
+    it("pulls nothing", () => {
+      expect(asked()).toEqual([["/api/show", "qwen-test-patient-otter"]]);
+    });
+  });
+});
