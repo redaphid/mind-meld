@@ -26,7 +26,10 @@ type QueueCounts = {
 }
 
 let latest: QueueCounts | null = null
-let inFlight: Promise<void> | null = null
+// The last pass that failed, cleared by the next that succeeds. Without it a
+// counter that never succeeds reads as "counting…" forever, the same as a
+// first pass that is merely slow.
+let failure: { at: string; message: string } | null = null
 
 const countRows = async (q: { sql: string; params: unknown[] }) => {
   const { rows } = await query<{ count: string }>(q.sql, q.params)
@@ -37,32 +40,28 @@ const countRows = async (q: { sql: string; params: unknown[] }) => {
 // all at once is the I/O spike this cache exists to stop.
 const refresh = async () => {
   const startedAt = new Date().toISOString()
-  const pendingMessages = await countRows(pendingMessagesCount())
-  const vectorisedMessages = await countRows(vectorisedMessagesCount())
-  const totals = await getIndexTotals()
-  latest = { totals, pendingMessages, vectorisedMessages, countsAsOf: startedAt }
-}
-
-// Single-flight: a call while a refresh runs joins it instead of starting a
-// second set of scans.
-export const refreshQueueCounts = (): Promise<void> => {
-  if (inFlight) return inFlight
-  inFlight = refresh().finally(() => {
-    inFlight = null
-  })
-  return inFlight
+  try {
+    const pendingMessages = await countRows(pendingMessagesCount())
+    const vectorisedMessages = await countRows(vectorisedMessagesCount())
+    const totals = await getIndexTotals()
+    latest = { totals, pendingMessages, vectorisedMessages, countsAsOf: startedAt }
+    failure = null
+  } catch (e) {
+    failure = { at: new Date().toISOString(), message: e instanceof Error ? e.message : String(e) }
+    console.error('[queue-counts] refresh failed:', e)
+  }
 }
 
 export const queueCounts = (): QueueCounts | null => latest
 
-const refreshLogged = () =>
-  refreshQueueCounts().catch((e) => console.error('[queue-counts] refresh failed:', e))
+export const queueCountsFailure = () => failure
 
 // The interval runs from the end of one pass to the start of the next, so a
-// pass slowed by a busy database never leads straight into another.
+// pass slowed by a busy database never leads straight into another, and two
+// passes never overlap.
 export const startQueueCounts = () => {
   const loop = async () => {
-    await refreshLogged()
+    await refresh()
     setTimeout(loop, REFRESH_INTERVAL_MS).unref()
   }
   void loop()

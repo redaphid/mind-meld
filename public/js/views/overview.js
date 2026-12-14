@@ -457,12 +457,23 @@ export const OverviewView = () => {
   // The totals and message counts scan every message, so the server takes them
   // in the background; null means its first pass has not landed yet, not zero.
   const counting = s?.countsAsOf === null
+  const countFailed = s?.countsFailure
 
   return html`
     ${status.error &&
     html`<div class="m faint" style="margin-bottom:10px;font-size:12px">
       <span style="color:var(--amber)">●</span>
       <span>showing last known values — refresh failed: ${status.error}</span>
+    </div>`}
+
+    ${countFailed &&
+    html`<div class="m faint" style="margin-bottom:10px;font-size:12px">
+      <span style="color:var(--amber)">●</span>
+      <span>
+        message counts failed ${timeAgo(countFailed.at)}: ${countFailed.message}${counting
+          ? ' — no count has succeeded since startup'
+          : ''}
+      </span>
     </div>`}
 
     <div class="stat-grid" style="margin-bottom:12px">

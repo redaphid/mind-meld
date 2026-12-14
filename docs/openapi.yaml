@@ -1790,6 +1790,16 @@ components:
             too slow to run per request, so the server recounts them in the
             background, five minutes after each pass ends, and serves the last
             result. Null until the first count lands after startup.
+        countsFailure:
+          type: [object, 'null']
+          required: [at, message]
+          properties:
+            at: { type: string, format: date-time }
+            message: { type: string }
+          description: |
+            The last background count pass that failed, null once a pass
+            succeeds. With `countsAsOf` null it says the counter is broken,
+            not still counting; otherwise the counts shown are from before it.
         quarantined:
           type: integer
           description: |

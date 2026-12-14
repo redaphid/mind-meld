@@ -29,7 +29,7 @@ import { createMcpServer } from './tools.js'
 import { getSourceSyncState } from '../sync/orchestrator.js'
 import { startSyncRun, getSyncRunState, switchSemantic } from './sync-run.js'
 import { pendingSessionsCount } from '../embeddings/pending.js'
-import { queueCounts, startQueueCounts } from './queue-counts.js'
+import { queueCounts, queueCountsFailure, startQueueCounts } from './queue-counts.js'
 import { getThroughput, clampWindow } from './throughput.js'
 import { readSystemStatus } from './system-status.js'
 import { getSummaryStatus } from './summary-status.js'
@@ -292,6 +292,7 @@ app.get(['/api/status', '/status'], async (req: any, res: any) => {
       },
       vectorisedMessages: counts?.vectorisedMessages ?? null,
       countsAsOf: counts?.countsAsOf ?? null,
+      countsFailure: queueCountsFailure(),
       quarantined,
       // Counters only. Non-zero failed or dropped means usage stats undercount.
       searchLog: searchLog.stats(),

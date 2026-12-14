@@ -22,6 +22,21 @@ beforeEach(() => {
   vi.mocked(query).mockReset()
 })
 
+// Every pass goes through the timer loop, the module's only entry point.
+const start = async () => {
+  vi.useFakeTimers()
+  const mod = await load()
+  mod.startQueueCounts()
+  await vi.advanceTimersByTimeAsync(0)
+  return mod
+}
+const nextPass = () => vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
 describe('queue counts', () => {
   it('reports nothing, rather than zero, before the first refresh lands', async () => {
     const { queueCounts } = await load()
@@ -29,12 +44,11 @@ describe('queue counts', () => {
     expect(queueCounts()).toBeNull()
   })
 
-  it('serves pending, vectorised and totals from one refresh, stamped with when it began', async () => {
-    const { queueCounts, refreshQueueCounts } = await load()
+  it('serves pending, vectorised and totals from one pass, stamped with when it began', async () => {
     counts('249819', '1489904')
     const before = Date.now()
 
-    await refreshQueueCounts()
+    const { queueCounts } = await start()
 
     const c = queueCounts()!
     expect(c).toMatchObject({
@@ -46,91 +60,70 @@ describe('queue counts', () => {
     expect(Date.parse(c.countsAsOf)).toBeLessThanOrEqual(Date.now())
   })
 
-  // Restating the predicate is how the dashboard once showed 32,339 pending
-  // against zero real work.
   it('counts a missing row as zero rather than NaN', async () => {
-    const { queueCounts, refreshQueueCounts } = await load()
     vi.mocked(query).mockResolvedValueOnce({ rows: [] } as any)
     counts('2')
 
-    await refreshQueueCounts()
+    const { queueCounts } = await start()
 
     expect(queueCounts()?.pendingMessages).toBe(0)
   })
 
+  // Restating the predicate is how the dashboard once showed 32,339 pending
+  // against zero real work.
   it('counts with the embedder predicate from pending.ts, not a copy of it', async () => {
-    const { refreshQueueCounts } = await load()
     counts('0', '0')
 
-    await refreshQueueCounts()
+    await start()
 
     const issued = vi.mocked(query).mock.calls.map(([text]) => text)
     expect(issued).toContain(pendingMessagesCount().sql)
     expect(issued).toContain(vectorisedMessagesCount().sql)
   })
 
-  it('joins a refresh already running instead of starting a second set of scans', async () => {
-    const { queueCounts, refreshQueueCounts } = await load()
-    let release!: () => void
-    vi.mocked(query).mockImplementationOnce(
-      () => new Promise((resolve) => (release = () => resolve({ rows: [{ count: '7' }] } as any))),
-    )
-    counts('8')
+  it('counts at once, then again only five minutes after the pass ends', async () => {
+    counts('1', '2', '3', '4')
 
-    const first = refreshQueueCounts()
-    const second = refreshQueueCounts()
-    release()
-    await Promise.all([first, second])
+    const { queueCounts } = await start()
+    const first = queueCounts()
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1)
+    const beforeInterval = queueCounts()
+    await vi.advanceTimersByTimeAsync(1)
 
-    expect(query).toHaveBeenCalledTimes(2)
-    expect(queueCounts()).toMatchObject({ pendingMessages: 7, vectorisedMessages: 8 })
+    expect([first?.pendingMessages, beforeInterval?.pendingMessages, queueCounts()?.pendingMessages]).toEqual([1, 1, 3])
   })
 
-  it('keeps the last good counts when a refresh fails, and can refresh again after', async () => {
-    const { queueCounts, refreshQueueCounts } = await load()
-    counts('1', '2')
-    await refreshQueueCounts()
-    vi.mocked(query).mockRejectedValueOnce(new Error('connection reset'))
-
-    await expect(refreshQueueCounts()).rejects.toThrow('connection reset')
-    expect(queueCounts()).toMatchObject({ pendingMessages: 1 })
-
-    counts('4', '5')
-    await refreshQueueCounts()
-    expect(queueCounts()).toMatchObject({ pendingMessages: 4 })
-  })
-
-  describe('when started', () => {
-    afterEach(() => {
-      vi.useRealTimers()
+  describe('when a pass fails', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
     })
 
-    it('counts at once, then again only five minutes after the pass ends', async () => {
-      vi.useFakeTimers()
-      const { queueCounts, startQueueCounts } = await load()
-      counts('1', '2', '3', '4')
-
-      startQueueCounts()
-      await vi.advanceTimersByTimeAsync(0)
-      const first = queueCounts()
-      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1)
-      const beforeInterval = queueCounts()
-      await vi.advanceTimersByTimeAsync(1)
-
-      expect([first?.pendingMessages, beforeInterval?.pendingMessages, queueCounts()?.pendingMessages]).toEqual([1, 1, 3])
-    })
-
-    it('logs a failed pass and still schedules the next', async () => {
-      vi.useFakeTimers()
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { queueCounts, startQueueCounts } = await load()
+    it('says so, instead of reading as still counting', async () => {
       vi.mocked(query).mockRejectedValueOnce(new Error('connection reset'))
+
+      const { queueCounts, queueCountsFailure } = await start()
+
+      expect([queueCounts(), queueCountsFailure()?.message]).toEqual([null, 'connection reset'])
+    })
+
+    it('keeps the last good counts beside the failure', async () => {
+      counts('1', '2')
+      const { queueCounts, queueCountsFailure } = await start()
+      vi.mocked(query).mockRejectedValueOnce(new Error('connection reset'))
+
+      await nextPass()
+
+      expect([queueCounts()?.pendingMessages, queueCountsFailure()?.message]).toEqual([1, 'connection reset'])
+    })
+
+    it('clears the failure once a later pass succeeds', async () => {
+      vi.mocked(query).mockRejectedValueOnce(new Error('connection reset'))
+      const { queueCounts, queueCountsFailure } = await start()
       counts('5', '6')
 
-      startQueueCounts()
-      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+      await nextPass()
 
-      expect([String(logged.mock.calls[0]?.[1]), queueCounts()?.pendingMessages]).toEqual(['Error: connection reset', 5])
+      expect([queueCounts()?.pendingMessages, queueCountsFailure()]).toEqual([5, null])
     })
   })
 })
