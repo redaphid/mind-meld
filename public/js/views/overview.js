@@ -78,6 +78,8 @@ const QueueThroughput = () => {
 
   if (t.error) return html`<div class="faint" style="margin-top:10px;font-size:13px">throughput unavailable</div>`
   if (!t.data) return null
+  if (t.data.countsAsOf === null)
+    return html`<div class="faint" style="margin-top:10px;font-size:13px">throughput counting…</div>`
 
   const { state, queue, rates, eta, window: w } = t.data
   const meta = QUEUE_STATES[state] ?? { label: state, kind: '' }
@@ -452,6 +454,10 @@ export const OverviewView = () => {
   // read as 0% coverage.
   const vectorised = s?.vectorisedMessages
   const embeddable = Number(vectorised ?? 0) + Number(pending.messages ?? 0)
+  // The totals and message counts scan every message, so the server takes them
+  // in the background; null means its first pass has not landed yet, not zero.
+  const counting = s?.countsAsOf === null
+  const countFailed = s?.countsFailure
 
   return html`
     ${status.error &&
@@ -460,11 +466,21 @@ export const OverviewView = () => {
       <span>showing last known values — refresh failed: ${status.error}</span>
     </div>`}
 
+    ${countFailed &&
+    html`<div class="m faint" style="margin-bottom:10px;font-size:12px">
+      <span style="color:var(--amber)">●</span>
+      <span>
+        message counts failed ${timeAgo(countFailed.at)}: ${countFailed.message}${counting
+          ? ' — no count has succeeded since startup'
+          : ''}
+      </span>
+    </div>`}
+
     <div class="stat-grid" style="margin-bottom:12px">
-      <${Stat} n=${totals.sessions} label="Sessions" />
-      <${Stat} n=${totals.messages} label="Messages" />
-      <${Stat} n=${totals.projects} label="Projects" />
-      <${Stat} n=${totals.embeddings} label="Embeddings" />
+      <${Stat} n=${counting ? 'counting…' : totals.sessions} label="Sessions" />
+      <${Stat} n=${counting ? 'counting…' : totals.messages} label="Messages" />
+      <${Stat} n=${counting ? 'counting…' : totals.projects} label="Projects" />
+      <${Stat} n=${counting ? 'counting…' : totals.embeddings} label="Embeddings" />
     </div>
 
     <${Card} title="Embedding coverage">
@@ -472,14 +488,20 @@ export const OverviewView = () => {
         ? html`<div class="m faint" style="margin:0;font-size:13px">
             coverage unavailable: the API server is older than this page
           </div>`
-        : html`<div class="m" style="margin:0;font-size:13px">
-              <span>${pct(vectorised, embeddable)}% of embeddable messages vectorised</span>
-              <span class="right faint">${fmtExact(vectorised)} / ${fmtExact(embeddable)}</span>
-            </div>
-            <${Bar} value=${vectorised} total=${embeddable} />`}
+        : counting
+          ? html`<div class="m faint" style="margin:0;font-size:13px">coverage counting…</div>`
+          : html`<div class="m" style="margin:0;font-size:13px">
+                <span>${pct(vectorised, embeddable)}% of embeddable messages vectorised</span>
+                <span class="right faint">${fmtExact(vectorised)} / ${fmtExact(embeddable)}</span>
+              </div>
+              <${Bar} value=${vectorised} total=${embeddable} />
+              ${s.countsAsOf &&
+              html`<div class="faint" style="font-size:12px;margin-top:2px">
+                counted ${timeAgo(s.countsAsOf)}
+              </div>`}`}
       <div class="m" style="margin-top:10px">
-        <${Pill} kind=${pending.messages > 0 ? 'warn' : 'good'}>
-          ${fmtNum(pending.messages ?? 0)} messages pending
+        <${Pill} kind=${counting ? '' : pending.messages > 0 ? 'warn' : 'good'}>
+          ${counting ? 'counting…' : fmtNum(pending.messages ?? 0)} messages pending
         <//>
         <${Pill} kind=${pending.sessions > 0 ? 'warn' : 'good'}>
           ${fmtNum(pending.sessions ?? 0)} sessions pending

@@ -32,7 +32,7 @@ vi.mock('../embeddings/ollama.js', () => ({ ensureEmbeddingModel: vi.fn() }))
 vi.mock('../embeddings/summarize.js', () => ({ ensureSummarizeModel: vi.fn() }))
 vi.mock('../db/postgres.js', () => ({ query: vi.fn() }))
 
-import { runFullSync } from './orchestrator.js'
+import { runFullSync, getSyncStatus } from './orchestrator.js'
 import { syncClaudeCode, syncClaudeHistory } from './claude-code.js'
 import { syncCodex } from './codex.js'
 import { drainIngestSpool } from './ingest-spool.js'
@@ -197,5 +197,24 @@ describe('runFullSync and the automated flag', () => {
 
     expect(result.errors).toEqual([expect.stringContaining('database gone')])
     expect(generatePendingEmbeddings).toHaveBeenCalled()
+  })
+})
+
+describe('getSyncStatus', () => {
+  it('reports each source and the index totals', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce({
+        rows: [
+          { name: 'source-lair', last_sync_timestamp: null, files_processed: null, records_synced: 7, last_error: null },
+        ],
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ projects: '3', sessions: '42', messages: '6365367', embeddings: '2087901' }],
+      } as never)
+
+    expect(await getSyncStatus()).toEqual({
+      sources: [{ name: 'source-lair', lastSync: null, filesProcessed: 0, recordsSynced: 7, lastError: null }],
+      totals: { projects: 3, sessions: 42, messages: 6365367, embeddings: 2087901 },
+    })
   })
 })

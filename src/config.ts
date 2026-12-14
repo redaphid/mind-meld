@@ -187,6 +187,9 @@ export const config = {
     user: getEnv("POSTGRES_USER", "mindmeld"),
     password: getEnv("POSTGRES_PASSWORD", "mindmeld"),
     database: getEnv("POSTGRES_DB", "conversations"),
+    // Dashboard reads past this are cancelled: the UI proxy gives up at 30s,
+    // so nothing is listening for the answer any more.
+    readStatementTimeoutMs: getEnvInt("MINDMELD_READ_STATEMENT_TIMEOUT_MS", 30000),
   },
 
   // Chroma

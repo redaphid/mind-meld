@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const query = vi.fn(async (..._args: unknown[]) => ({ rows: [], rowCount: 2 }))
-vi.mock('../db/postgres.js', () => ({ query: (...args: unknown[]) => query(...args) }))
+vi.mock('../db/postgres.js', () => ({
+  query: (...args: unknown[]) => query(...args),
+  offReadPath: <T>(fn: () => T): T => fn(),
+}))
 
 const {
   createSearchLog,
