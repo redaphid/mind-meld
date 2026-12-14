@@ -1158,6 +1158,11 @@ paths:
         suspiciously large `pending`, check that nothing has re-inlined a looser
         copy of the predicate.
 
+        `pending` comes from the same background count cache as `/status`,
+        refreshed five minutes after each pass ends, and `countsAsOf` says when
+        it was taken. Until the first count lands after startup the response is
+        only `{ status: 'ok', countsAsOf: null }`.
+
         `summariesPending` excludes sessions that ended within the last 30
         minutes: re-summarizing a live conversation as it grows is waste, so the
         embedder defers them. That is deferred work, not queued work.
@@ -1179,11 +1184,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, state, queue, rates, eta, window]
+                description: >-
+                  Before the first background count lands, only `status` and
+                  `countsAsOf` (null) are present.
+                required: [status, countsAsOf]
                 properties:
                   status:
                     type: string
                     const: ok
+                  countsAsOf:
+                    type: [string, 'null']
+                    format: date-time
+                    description: When the cached `pending` was counted.
                   state:
                     type: string
                     enum: [caught-up, draining, holding, falling-behind, summarizing, stalled]
@@ -1701,7 +1713,7 @@ components:
     Status:
       type: object
       required:
-        [status, version, sync, totals, pendingEmbeddings, vectorisedMessages, quarantined, chroma, latestSession]
+        [status, version, sync, totals, pendingEmbeddings, vectorisedMessages, countsAsOf, quarantined, chroma, latestSession]
       properties:
         status:
           type: string
@@ -1723,7 +1735,10 @@ components:
               items:
                 $ref: '#/components/schemas/RecentlyProcessedSession'
         totals:
-          $ref: '#/components/schemas/IndexTotals'
+          description: From the background count cache (see `countsAsOf`); null until its first pass lands.
+          oneOf:
+            - $ref: '#/components/schemas/IndexTotals'
+            - type: 'null'
         pendingEmbeddings:
           type: object
           description: |
@@ -1734,8 +1749,11 @@ components:
           required: [messages, sessions]
           properties:
             messages:
-              type: integer
+              type: [integer, 'null']
               description: |
+                Read from the background count cache (see `countsAsOf`); null
+                until its first pass lands.
+
                 Messages with indexable text and no `convo-messages` embedding,
                 excluding what the embedder will never touch: tool messages,
                 deleted and automated sessions, and anything already marked
@@ -1751,8 +1769,11 @@ components:
                 minutes — the embedder defers those rather than re-summarizing a
                 live conversation as it grows, so they are not queued work yet.
         vectorisedMessages:
-          type: integer
+          type: [integer, 'null']
           description: |
+            Read from the background count cache (see `countsAsOf`); null until
+            its first pass lands.
+
             Messages that already have a `convo-messages` embedding, drawn from
             the same population as `pendingEmbeddings.messages`. Coverage is
             `vectorisedMessages / (vectorisedMessages + pendingEmbeddings.messages)`.
@@ -1760,6 +1781,25 @@ components:
             session, chunk and noise-marker rows on top and tool output,
             fragments and deleted sessions below, and once read 51% with 67
             messages actually waiting.
+        countsAsOf:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When `totals`, `pendingEmbeddings.messages` and
+            `vectorisedMessages` were counted. Each scans all of `messages`,
+            too slow to run per request, so the server recounts them in the
+            background, five minutes after each pass ends, and serves the last
+            result. Null until the first count lands after startup.
+        countsFailure:
+          type: [object, 'null']
+          required: [at, message]
+          properties:
+            at: { type: string, format: date-time }
+            message: { type: string }
+          description: |
+            The last background count pass that failed, null once a pass
+            succeeds. With `countsAsOf` null it says the counter is broken,
+            not still counting; otherwise the counts shown are from before it.
         quarantined:
           type: integer
           description: |

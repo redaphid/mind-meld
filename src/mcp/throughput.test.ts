@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 vi.mock('../db/postgres.js', () => ({ query: vi.fn() }))
+vi.mock('./queue-counts.js', () => ({ queueCounts: vi.fn() }))
 
 import { query } from '../db/postgres.js'
-import { pendingMessagesCount, pendingSessionsCount } from '../embeddings/pending.js'
+import { pendingSessionsCount } from '../embeddings/pending.js'
+import { queueCounts } from './queue-counts.js'
 import {
   summarizeThroughput,
   clampWindow,
@@ -203,57 +205,74 @@ describe('getThroughput', () => {
 
   beforeEach(() => {
     vi.mocked(query).mockReset()
+    vi.mocked(queueCounts).mockReturnValue({
+      totals: { projects: 3, sessions: 30, messages: 9000, embeddings: 9000 },
+      pendingMessages: 500,
+      vectorisedMessages: 4000,
+      countsAsOf: '2026-08-02T11:58:00.000Z',
+    })
   })
 
-  it('maps pending, total, embedded, arrived, summaries-pending and summarized in that order', async () => {
-    counts('500', '9000', '300', '60', '42', '7')
+  it('reports nothing, without querying, until the cached counts exist', async () => {
+    vi.mocked(queueCounts).mockReturnValue(null)
+
+    expect(await getThroughput(60)).toEqual({ countsAsOf: null })
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('maps cached pending, then total, embedded, arrived, summaries-pending and summarized', async () => {
+    counts('9000', '300', '60', '42', '7')
 
     const r = await getThroughput(60)
+    if (r.countsAsOf === null) throw new Error('expected a report')
 
     expect(r.queue).toEqual({ pending: 500, embedded: 9000, summariesPending: 42 })
     expect(r.window).toEqual({ minutes: 60, embedded: 300, arrived: 60, summarized: 7 })
     expect(r.rates.embeddedPerMinute).toBe(5)
     expect(r.rates.arrivedPerMinute).toBe(1)
     expect(r.state).toBe('draining')
+    expect(r.countsAsOf).toBe('2026-08-02T11:58:00.000Z')
   })
 
-  // Agreement with /status and with the workers is now structural: all three
-  // call the builders in src/embeddings/pending.ts. Asserting the issued SQL IS
-  // those builders' output catches someone re-inlining a copy — the exact bug
-  // that let this endpoint advertise 32,339 pending against zero real work.
-  it('counts pending from the shared embedder predicate, not a restatement of it', async () => {
-    counts('0', '0', '0', '0', '0', '0')
+  it('takes pending from the cache, never from a scan on the request path', async () => {
+    counts('0', '0', '0', '0', '0')
 
     await getThroughput(60)
 
-    const issued = vi.mocked(query).mock.calls.map(([text]) => text)
-    expect(issued).toContain(pendingMessagesCount().sql)
+    const issued = vi.mocked(query).mock.calls.map(([text]) => String(text))
+    expect(issued.filter((text) => /FROM messages m/.test(text))).toEqual([])
     expect(issued).toContain(pendingSessionsCount('convo-sessions').sql)
   })
 
   it('passes the window to the database as well as into the arithmetic', async () => {
-    counts('0', '0', '0', '0', '0', '0')
+    counts('0', '0', '12', '0', '0')
 
-    await getThroughput(15)
+    const r = await getThroughput(15)
+    if (r.countsAsOf === null) throw new Error('expected a report')
 
     // Every windowed query must be parameterised with the same window the
-    // rates are divided by — including the session-summary one. The two pending
-    // counts carry params of their own now (healing budget, collection), so the
-    // windowed ones are selected by their interval rather than by having params.
+    // rates are divided by — including the session-summary one.
     const windowed = vi
       .mocked(query)
       .mock.calls.filter(([text]) => String(text).includes("minutes')::interval"))
     expect(windowed).toHaveLength(3)
     for (const [, params] of windowed) expect(params).toEqual(['15'])
+    expect(r.window.arrived).toBe(12)
   })
 
   it('treats a missing row as zero rather than NaN', async () => {
+    vi.mocked(queueCounts).mockReturnValue({
+      totals: { projects: 3, sessions: 30, messages: 9000, embeddings: 9000 },
+      pendingMessages: 0,
+      vectorisedMessages: 0,
+      countsAsOf: '2026-08-02T11:58:00.000Z',
+    })
     const mocked = vi.mocked(query)
-    for (let i = 0; i < 6; i++) mocked.mockResolvedValueOnce({ rows: [] } as any)
+    for (let i = 0; i < 5; i++) mocked.mockResolvedValueOnce({ rows: [] } as any)
 
     const r = await getThroughput(60)
+    if (r.countsAsOf === null) throw new Error('expected a report')
 
-    expect(r.queue.pending).toBe(0)
     expect(r.queue.summariesPending).toBe(0)
     expect(r.rates.embeddedPerMinute).toBe(0)
     expect(r.rates.summarizedPerMinute).toBe(0)
