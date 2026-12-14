@@ -56,9 +56,7 @@ export const refreshQueueCounts = (): Promise<void> => {
 export const queueCounts = (): QueueCounts | null => latest
 
 const refreshLogged = () =>
-  refreshQueueCounts().catch((e) =>
-    console.error('[queue-counts] refresh failed:', e instanceof Error ? e.message : e),
-  )
+  refreshQueueCounts().catch((e) => console.error('[queue-counts] refresh failed:', e))
 
 // The interval runs from the end of one pass to the start of the next, so a
 // pass slowed by a busy database never leads straight into another.

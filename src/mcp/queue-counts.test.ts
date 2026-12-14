@@ -48,6 +48,16 @@ describe('queue counts', () => {
 
   // Restating the predicate is how the dashboard once showed 32,339 pending
   // against zero real work.
+  it('counts a missing row as zero rather than NaN', async () => {
+    const { queueCounts, refreshQueueCounts } = await load()
+    vi.mocked(query).mockResolvedValueOnce({ rows: [] } as any)
+    counts('2')
+
+    await refreshQueueCounts()
+
+    expect(queueCounts()?.pendingMessages).toBe(0)
+  })
+
   it('counts with the embedder predicate from pending.ts, not a copy of it', async () => {
     const { refreshQueueCounts } = await load()
     counts('0', '0')
@@ -120,7 +130,7 @@ describe('queue counts', () => {
       startQueueCounts()
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
 
-      expect([logged.mock.calls[0]?.[1], queueCounts()?.pendingMessages]).toEqual(['connection reset', 5])
+      expect([String(logged.mock.calls[0]?.[1]), queueCounts()?.pendingMessages]).toEqual(['Error: connection reset', 5])
     })
   })
 })
