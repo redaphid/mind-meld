@@ -2,7 +2,7 @@
 // show every machine at once. Writes are batched and fire-and-forget: logging
 // must never block, slow down, or fail the work that produced the log line.
 
-import { query } from '../db/postgres.js'
+import { query, offReadPath } from '../db/postgres.js'
 import { config } from '../config.js'
 import { normalizeText } from '../utils/text-encoding.js'
 import type { LogEntry } from '../mcp/log-buffer.js'
@@ -84,7 +84,9 @@ const prune = async () => {
   ])
 }
 
-export const flushLogs = async (): Promise<void> => {
+export const flushLogs = (): Promise<void> => offReadPath(flushQueue)
+
+const flushQueue = async (): Promise<void> => {
   if (flushing || queue.length === 0) return
   flushing = true
 

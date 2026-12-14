@@ -275,7 +275,10 @@ duplicate work comes straight off it.
 Every GET handler in `mcp` runs on its own small Postgres pool (`onReadPath`
 in `src/db/postgres.ts`, max 8) with a `statement_timeout` of
 `MINDMELD_READ_STATEMENT_TIMEOUT_MS` (30s, the UI proxy's own timeout). Writes,
-POSTs and the ingestion a POST starts keep the main pool. Before this, polls the
+POSTs and the ingestion a POST starts keep the main pool. The read path is an
+async context, so background work a GET wakes inherits it: a writer that a GET
+can start (the search log's drain, the log sink's flush) wraps itself in
+`offReadPath`, or its inserts land on the read pool and fail when reads fill it. Before this, polls the
 browser had abandoned kept their scans running, 33 piled up, and
 `POST /api/sync` failed with "timeout exceeded when trying to connect".
 

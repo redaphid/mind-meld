@@ -52,6 +52,11 @@ const getReadPool = (): pg.Pool => {
 // Every query issued while `fn` runs, however deep, goes to the read pool.
 export const onReadPath = <T>(fn: () => T): T => readPath.run(true, fn);
 
+// Background writers a GET merely wakes (the search log's drain, the log
+// sink's flush) inherit the GET's async context. They step out with this, so
+// their writes keep the main pool and its lack of a statement timeout.
+export const offReadPath = <T>(fn: () => T): T => readPath.exit(fn);
+
 export async function query<T extends pg.QueryResultRow>(
   text: string,
   params?: unknown[]

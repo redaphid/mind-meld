@@ -407,6 +407,48 @@ describe('the read path', () => {
     })
   })
 
+  describe('when a GET wakes the search log', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      const { createSearchLog } = await import('../mcp/search-log.js')
+      const log = createSearchLog({
+        insert: async () => void (await query('INSERT INTO search_log DEFAULT VALUES')),
+        capacity: 10,
+        enabled: true,
+      })
+      onReadPath(() =>
+        log.record({
+          kind: 'follow-up',
+          at: new Date(),
+          caller: { key: 'rest:anon', transport: 'rest', client: 'test' },
+          tool: 'getSession',
+          request: { sessionId: 1 },
+          target: { sessionId: 1 },
+          list: null,
+        })
+      )
+      await log.flushed()
+    })
+
+    it('writes its rows on the main pool', () => {
+      expect(queriedPools.map(p => p.max)).toEqual([20])
+    })
+  })
+
+  describe('when a GET flushes the log sink', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      const sink = await import('../logging/db-sink.js')
+      sink.startDbLogSink('mcp')
+      sink.enqueue({ seq: 0, timestamp: '2026-12-14T00:00:00.000Z', level: 'log', message: 'hi' })
+      await onReadPath(() => sink.flushLogs())
+    })
+
+    it('writes and prunes on the main pool', () => {
+      expect(new Set(queriedPools.map(p => p.max))).toEqual(new Set([20]))
+    })
+  })
+
   describe('when a query runs outside it', () => {
     beforeEach(async () => {
       queriedPools.length = 0

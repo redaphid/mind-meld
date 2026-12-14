@@ -7,7 +7,7 @@
 // a queue that silently lost rows would make every number built on it lie.
 
 import { createHash, randomInt } from 'node:crypto'
-import { query } from '../db/postgres.js'
+import { query, offReadPath } from '../db/postgres.js'
 import { config } from '../config.js'
 import type { ArmMs, SearchDegradation, SearchResult } from './search.js'
 import { deltasOf, type Adjustment, type Arm, type Evidence } from './evidence.js'
@@ -222,12 +222,14 @@ export const createSearchLog = ({
 
   const kick = (): void => {
     if (draining) return
-    draining = Promise.resolve()
-      .then(drainLoop)
-      .finally(() => {
-        draining = null
-        if (queue.length > 0) kick()
-      })
+    draining = offReadPath(() =>
+      Promise.resolve()
+        .then(drainLoop)
+        .finally(() => {
+          draining = null
+          if (queue.length > 0) kick()
+        })
+    )
   }
 
   const record = (event: LogEvent): void => {
