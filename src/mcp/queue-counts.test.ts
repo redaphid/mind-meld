@@ -109,5 +109,18 @@ describe('queue counts', () => {
 
       expect([first?.pendingMessages, beforeInterval?.pendingMessages, queueCounts()?.pendingMessages]).toEqual([1, 1, 3])
     })
+
+    it('logs a failed pass and still schedules the next', async () => {
+      vi.useFakeTimers()
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { queueCounts, startQueueCounts } = await load()
+      vi.mocked(query).mockRejectedValueOnce(new Error('connection reset'))
+      counts('5', '6')
+
+      startQueueCounts()
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+
+      expect([logged.mock.calls[0]?.[1], queueCounts()?.pendingMessages]).toEqual(['connection reset', 5])
+    })
   })
 })

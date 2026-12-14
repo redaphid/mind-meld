@@ -1,15 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { poolQuery, clientQuery, clientRelease } = vi.hoisted(() => ({
+const { poolQuery, clientQuery, clientRelease, queriedPools } = vi.hoisted(() => ({
   poolQuery: vi.fn(),
   clientQuery: vi.fn(),
   clientRelease: vi.fn(),
+  queriedPools: [] as Record<string, unknown>[],
 }))
 
 vi.mock('pg', () => ({
   default: {
     Pool: class {
-      query = poolQuery
+      options: Record<string, unknown>
+      constructor(options: Record<string, unknown>) {
+        this.options = options
+      }
+      query = (...args: unknown[]) => {
+        queriedPools.push(this.options)
+        return poolQuery(...args)
+      }
       on() {}
       connect = async () => ({ query: clientQuery, release: clientRelease })
       end = async () => {}
@@ -17,7 +25,7 @@ vi.mock('pg', () => ({
   },
 }))
 
-const { queries, transaction, closePool } = await import('./postgres.js')
+const { queries, transaction, closePool, query, onReadPath } = await import('./postgres.js')
 const { config } = await import('../config.js')
 
 beforeEach(() => {
@@ -381,5 +389,32 @@ describe('upsertSession parameter mapping', () => {
     expect(params[1]).toBe('sess-1')
     expect(params[2]).toBe('Warmup ping')
     expect(params[9]).toBe('D:\\mechs\\chat')
+  })
+})
+
+describe('the read path', () => {
+  describe('when a query runs inside onReadPath', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      await onReadPath(() => query('SELECT 1'))
+    })
+
+    it('goes to a small pool whose statements time out', () => {
+      expect(queriedPools[0]).toMatchObject({
+        max: 8,
+        statement_timeout: config.postgres.readStatementTimeoutMs,
+      })
+    })
+  })
+
+  describe('when a query runs outside it', () => {
+    beforeEach(async () => {
+      queriedPools.length = 0
+      await query('SELECT 1')
+    })
+
+    it('goes to the main pool, with no statement timeout', () => {
+      expect([queriedPools[0].max, queriedPools[0].statement_timeout]).toEqual([20, undefined])
+    })
   })
 })
