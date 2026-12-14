@@ -26,13 +26,10 @@ import { SnapshotConflictError } from './ingest-snapshot.js'
 import { IngestPayloadSchema, ingestConversation, MissingDataClassError } from './ingest.js'
 import { getSessionDigest, getMessages, getMessageById } from './session.js'
 import { createMcpServer } from './tools.js'
-import { getSyncStatus } from '../sync/orchestrator.js'
+import { getSourceSyncState } from '../sync/orchestrator.js'
 import { startSyncRun, getSyncRunState, switchSemantic } from './sync-run.js'
-import {
-  pendingMessagesCount,
-  pendingSessionsCount,
-  vectorisedMessagesCount,
-} from '../embeddings/pending.js'
+import { pendingSessionsCount } from '../embeddings/pending.js'
+import { queueCounts, startQueueCounts } from './queue-counts.js'
 import { getThroughput, clampWindow } from './throughput.js'
 import { readSystemStatus } from './system-status.js'
 import { getSummaryStatus } from './summary-status.js'
@@ -198,9 +195,11 @@ app.get('/openapi.yaml', async (req: any, res: any) => {
 
 app.get(['/api/status', '/status'], async (req: any, res: any) => {
   try {
-    const syncStatus = await getSyncStatus()
+    // Independent reads, issued together so the response waits for the
+    // slowest of them rather than their sum.
+    const sourcesRead = getSourceSyncState()
 
-    const recentlyProcessed = await query<{
+    const recentlyProcessedRead = query<{
       id: number
       title: string | null
       summary: string | null
@@ -219,25 +218,20 @@ app.get(['/api/status', '/status'], async (req: any, res: any) => {
       LIMIT 10
     `)
 
-    // Both counts use the embedder's own predicate (src/embeddings/pending.ts),
-    // so what this screen calls pending is what a worker will actually pick up.
-    // Counting anything looser advertised a 32k backlog against zero real work.
-    const pendingMessagesQuery = pendingMessagesCount()
-    const vectorisedMessagesQuery = vectorisedMessagesCount()
-    const [pendingMessages, vectorisedMessages] = await Promise.all([
-      query<{ count: string }>(pendingMessagesQuery.sql, pendingMessagesQuery.params),
-      query<{ count: string }>(vectorisedMessagesQuery.sql, vectorisedMessagesQuery.params),
-    ])
+    // Both message counts use the embedder's own predicate
+    // (src/embeddings/pending.ts), but each is a scan of every message, so they
+    // come from the background cache and are null until its first pass lands.
+    const counts = queueCounts()
 
     const pendingSessionsQuery = pendingSessionsCount(config.chroma.collections.sessions)
-    const pendingSessions = await query<{ count: string }>(
+    const pendingSessionsRead = query<{ count: string }>(
       pendingSessionsQuery.sql,
       pendingSessionsQuery.params,
     )
 
-    const quarantined = await countPending()
+    const quarantinedRead = countPending()
 
-    const latestSession = await query<{
+    const latestSessionRead = query<{
       started_at: string
       title: string | null
       summary: string | null
@@ -252,6 +246,15 @@ app.get(['/api/status', '/status'], async (req: any, res: any) => {
       ORDER BY s.started_at DESC
       LIMIT 1
     `)
+
+    const [sources, recentlyProcessed, pendingSessions, quarantined, latestSession] =
+      await Promise.all([
+        sourcesRead,
+        recentlyProcessedRead,
+        pendingSessionsRead,
+        quarantinedRead,
+        latestSessionRead,
+      ])
 
     let chromaCollections: { name: string, count: number }[] = []
     try {
@@ -269,7 +272,7 @@ app.get(['/api/status', '/status'], async (req: any, res: any) => {
       status: 'ok',
       version,
       sync: {
-        sources: syncStatus.sources,
+        sources,
         recentlyProcessed: recentlyProcessed.rows.map(r => ({
           sessionId: r.id,
           title: resolveTitle(r).title,
@@ -279,12 +282,13 @@ app.get(['/api/status', '/status'], async (req: any, res: any) => {
           messageCount: r.message_count,
         })),
       },
-      totals: syncStatus.totals,
+      totals: counts?.totals ?? null,
       pendingEmbeddings: {
-        messages: parseInt(pendingMessages.rows[0]?.count ?? '0', 10),
+        messages: counts?.pendingMessages ?? null,
         sessions: parseInt(pendingSessions.rows[0]?.count ?? '0', 10),
       },
-      vectorisedMessages: parseInt(vectorisedMessages.rows[0]?.count ?? '0', 10),
+      vectorisedMessages: counts?.vectorisedMessages ?? null,
+      countsAsOf: counts?.countsAsOf ?? null,
       quarantined,
       // Counters only. Non-zero failed or dropped means usage stats undercount.
       searchLog: searchLog.stats(),
@@ -832,6 +836,7 @@ const start = async () => {
   await runMigrations(config.postgres)
   void expireSearchLog()
   setInterval(expireSearchLog, 24 * 60 * 60 * 1000).unref()
+  startQueueCounts()
 
   // Only `mcp` writes the startup value, and only "off". The sync image runs
   // its binary afresh every cycle, so a worker writing it would undo a UI

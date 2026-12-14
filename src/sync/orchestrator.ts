@@ -270,22 +270,8 @@ export async function runFullSync(options?: {
   return result;
 }
 
-// Get sync status
-export async function getSyncStatus(): Promise<{
-  sources: {
-    name: string;
-    lastSync: Date | null;
-    filesProcessed: number;
-    recordsSynced: number;
-    lastError: string | null;
-  }[];
-  totals: {
-    projects: number;
-    sessions: number;
-    messages: number;
-    embeddings: number;
-  };
-}> {
+// Per-source sync state: small tables, cheap on every request.
+export async function getSourceSyncState() {
   const sourceStats = await query<{
     name: string;
     last_sync_timestamp: Date | null;
@@ -298,6 +284,18 @@ export async function getSyncStatus(): Promise<{
     LEFT JOIN sync_state ss ON s.id = ss.source_id AND ss.entity_type = 'sessions'
   `);
 
+  return sourceStats.rows.map((r) => ({
+    name: r.name,
+    lastSync: r.last_sync_timestamp,
+    filesProcessed: r.files_processed ?? 0,
+    recordsSynced: r.records_synced ?? 0,
+    lastError: r.last_error,
+  }));
+}
+
+// Row counts of the index. COUNT(*) FROM messages walks millions of index
+// entries (1-2.5s), too slow for a per-request dashboard read.
+export async function getIndexTotals() {
   const totals = await query<{
     projects: string;
     sessions: string;
@@ -312,18 +310,13 @@ export async function getSyncStatus(): Promise<{
   `);
 
   return {
-    sources: sourceStats.rows.map((r) => ({
-      name: r.name,
-      lastSync: r.last_sync_timestamp,
-      filesProcessed: r.files_processed ?? 0,
-      recordsSynced: r.records_synced ?? 0,
-      lastError: r.last_error,
-    })),
-    totals: {
-      projects: parseInt(totals.rows[0].projects, 10),
-      sessions: parseInt(totals.rows[0].sessions, 10),
-      messages: parseInt(totals.rows[0].messages, 10),
-      embeddings: parseInt(totals.rows[0].embeddings, 10),
-    },
+    projects: parseInt(totals.rows[0].projects, 10),
+    sessions: parseInt(totals.rows[0].sessions, 10),
+    messages: parseInt(totals.rows[0].messages, 10),
+    embeddings: parseInt(totals.rows[0].embeddings, 10),
   };
+}
+
+export async function getSyncStatus() {
+  return { sources: await getSourceSyncState(), totals: await getIndexTotals() };
 }

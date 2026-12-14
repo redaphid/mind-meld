@@ -1,5 +1,6 @@
 import { query } from '../db/postgres.js'
-import { pendingMessagesCount, pendingSessionsCount } from '../embeddings/pending.js'
+import { pendingSessionsCount } from '../embeddings/pending.js'
+import { queueCounts, countRows, arrivedCount, DEFAULT_WINDOW_MINUTES } from './queue-counts.js'
 
 // Is the embedding queue actually being worked off, and when does it end?
 //
@@ -145,8 +146,6 @@ export const summarizeThroughput = (input: {
   }
 }
 
-export const DEFAULT_WINDOW_MINUTES = 60
-
 // A window shorter than a few minutes reads noise as a trend, and one longer
 // than a day averages away the thing you opened the dashboard to see.
 export const clampWindow = (minutes: unknown): number => {
@@ -173,19 +172,25 @@ export const clampWindow = (minutes: unknown): number => {
 // #108 argues the growth test should be a change test at every site; whether it
 // does or not, the predicate now lives in one place and must not be restated
 // here.
-export const getThroughput = async (windowMinutes: number): Promise<ThroughputReport> => {
+export const getThroughput = async (
+  windowMinutes: number,
+): Promise<(ThroughputReport & { countsAsOf: string }) | { countsAsOf: null }> => {
+  const counts = queueCounts()
+  if (!counts) return { countsAsOf: null }
+
+  // The cache holds arrivals for the default window only; any other window
+  // pays for its own scan.
+  const arrived =
+    windowMinutes === DEFAULT_WINDOW_MINUTES
+      ? counts.arrivedInWindow
+      : await countRows(arrivedCount(windowMinutes))
+
   const [
-    pending,
     embeddedTotal,
     embeddedInWindow,
-    arrivedInWindow,
     summariesPending,
     summarizedInWindow,
   ] = await Promise.all([
-    (() => {
-      const q = pendingMessagesCount()
-      return query<{ count: string }>(q.sql, q.params)
-    })(),
     query<{ count: string }>(`
       SELECT COUNT(*) as count FROM embeddings WHERE chroma_collection = 'convo-messages'
     `),
@@ -193,12 +198,6 @@ export const getThroughput = async (windowMinutes: number): Promise<ThroughputRe
       `SELECT COUNT(*) as count FROM embeddings
        WHERE chroma_collection = 'convo-messages'
          AND created_at > now() - ($1 || ' minutes')::interval`,
-      [String(windowMinutes)]
-    ),
-    query<{ count: string }>(
-      `SELECT COUNT(*) as count FROM messages
-       WHERE created_at > now() - ($1 || ' minutes')::interval
-         AND content_text IS NOT NULL AND LENGTH(content_text) > 10`,
       [String(windowMinutes)]
     ),
     (() => {
@@ -223,14 +222,17 @@ export const getThroughput = async (windowMinutes: number): Promise<ThroughputRe
 
   const n = (r: { rows: { count: string }[] }) => parseInt(r.rows[0]?.count ?? '0', 10)
 
-  return summarizeThroughput({
-    pending: n(pending),
-    embeddedTotal: n(embeddedTotal),
-    embeddedInWindow: n(embeddedInWindow),
-    arrivedInWindow: n(arrivedInWindow),
-    summariesPending: n(summariesPending),
-    summarizedInWindow: n(summarizedInWindow),
-    windowMinutes,
-    now: new Date(),
-  })
+  return {
+    ...summarizeThroughput({
+      pending: counts.pendingMessages,
+      embeddedTotal: n(embeddedTotal),
+      embeddedInWindow: n(embeddedInWindow),
+      arrivedInWindow: arrived,
+      summariesPending: n(summariesPending),
+      summarizedInWindow: n(summarizedInWindow),
+      windowMinutes,
+      now: new Date(),
+    }),
+    countsAsOf: counts.countsAsOf,
+  }
 }
