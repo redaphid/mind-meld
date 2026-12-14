@@ -120,7 +120,7 @@ const publicJsUrls = (): string[] => {
       if (entry.name === 'vendor') return [];
       const child = `${dir}/${entry.name}`;
       if (entry.isDirectory()) return walk(child);
-      return entry.name.endsWith('.js') ? [child] : [];
+      return entry.name.endsWith('.js') && !entry.name.endsWith('.test.js') ? [child] : [];
     });
   return walk('public/js')
     .map((repoPath) => repoPath.replace(/^public/, ''))

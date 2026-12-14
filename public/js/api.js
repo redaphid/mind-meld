@@ -65,6 +65,7 @@ export const useApi = (path, params, key) => {
   const [nonce, setNonce] = useState(0)
   const paramsRef = useRef(params)
   paramsRef.current = params
+  const inFlight = useRef(false)
 
   const serialised = JSON.stringify([path, key ?? params])
 
@@ -74,6 +75,7 @@ export const useApi = (path, params, key) => {
       return
     }
     const controller = new AbortController()
+    inFlight.current = true
     setState(s => ({ ...s, loading: true, error: null }))
 
     apiGet(path, paramsRef.current, controller.signal)
@@ -87,10 +89,18 @@ export const useApi = (path, params, key) => {
         // error, because there is nothing else it could show.
         setState(s => ({ data: s.data, error: err.message, loading: false }))
       })
+      .finally(() => {
+        if (!controller.signal.aborted) inFlight.current = false
+      })
 
     return () => controller.abort()
   }, [serialised, nonce])
 
-  const reload = useCallback(() => setNonce(n => n + 1), [])
+  // A reload while the same request is still out is dropped, not restarted.
+  // Views poll on a timer, and /status can take longer than the interval: if
+  // each tick aborted the last request, none would ever land.
+  const reload = useCallback(() => {
+    if (!inFlight.current) setNonce(n => n + 1)
+  }, [])
   return { ...state, reload }
 }
