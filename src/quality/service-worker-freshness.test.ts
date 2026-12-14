@@ -34,8 +34,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { publicJsUrls } from './public-js.js';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
 
@@ -110,22 +111,6 @@ const hashShell = (urls: string[]): AssetHashes =>
       return [url, exists(repoPath) ? hashAsset(readFileSync(join(repoRoot, repoPath))) : null];
     }),
   );
-
-// --- what is on disk ------------------------------------------------------
-
-/** Every .js under public/js, as the URL sw.js would have to list. Vendored code is not ours. */
-const publicJsUrls = (): string[] => {
-  const walk = (dir: string): string[] =>
-    readdirSync(join(repoRoot, dir), { withFileTypes: true }).flatMap((entry) => {
-      if (entry.name === 'vendor') return [];
-      const child = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) return walk(child);
-      return entry.name.endsWith('.js') ? [child] : [];
-    });
-  return walk('public/js')
-    .map((repoPath) => repoPath.replace(/^public/, ''))
-    .sort();
-};
 
 // --- drift reporting ------------------------------------------------------
 
@@ -227,7 +212,7 @@ describe('service worker shell is not silently stale', () => {
     // A view that is not listed is never precached, and nothing anywhere says
     // so — the omission is invisible until someone loads the app offline.
     const listed = new Set(shell ?? []);
-    const unlisted = publicJsUrls().filter((url) => !listed.has(url));
+    const unlisted = publicJsUrls(repoRoot).filter((url) => !listed.has(url));
     expect(
       unlisted,
       [
