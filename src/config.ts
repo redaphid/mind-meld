@@ -273,7 +273,7 @@ export const config = {
     // summaries and titles go to its /chat/completions and SUMMARIZE_MODEL names
     // a model it serves; embeddings stay on OLLAMA_URL. Unset or empty, the
     // summarizer is Ollama's /api/generate as before.
-    summarizeUrl: getEnv("SUMMARIZE_URL", "") || null,
+    summarizeUrl: getEnv("SUMMARIZE_URL", "").replace(/\/+$/, "") || null,
   },
 
   // Source paths

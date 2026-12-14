@@ -361,7 +361,7 @@ describe("when SUMMARIZE_URL names an OpenAI-compatible server", () => {
 
   beforeEach(async () => {
     completion = { content: summary, finish_reason: "stop" };
-    vi.stubEnv("SUMMARIZE_URL", summarizeUrl);
+    vi.stubEnv("SUMMARIZE_URL", `${summarizeUrl}/`);
     vi.stubEnv("SUMMARIZE_MODEL", "qwen-test-wandering-heron");
     vi.stubGlobal(
       "fetch",
@@ -430,6 +430,23 @@ describe("when SUMMARIZE_URL names an OpenAI-compatible server", () => {
 
     it("discards it", () => {
       expect(title).toBeNull();
+    });
+  });
+
+  describe("when the server refuses a prompt larger than its context window", () => {
+    beforeEach(() => {
+      vi.mocked(fetch).mockResolvedValue(
+        Response.json(
+          { error: { message: "request (17000 tokens) exceeds the context window" } },
+          { status: 400 },
+        ),
+      );
+    });
+
+    it("throws instead of summarizing what it never read", async () => {
+      await expect(summarize.summarizeChunk("text", true)).rejects.toThrow(
+        /400.*exceeds the context window/,
+      );
     });
   });
 
