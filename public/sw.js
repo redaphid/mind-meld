@@ -5,7 +5,7 @@
 // drops off the tunnel still shows the last state it saw instead of an error
 // page. Nothing that mutates — /mcp, /api/ingest — is ever cached.
 
-const VERSION = 'v28'
+const VERSION = 'v29'
 const SHELL_CACHE = `mindmeld-shell-${VERSION}`
 const DATA_CACHE = `mindmeld-data-${VERSION}`
 

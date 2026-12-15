@@ -439,6 +439,54 @@ describe("embedding a batch bge-m3 refuses part of", () => {
   });
 });
 
+// With SUMMARIZE_URL set the rephraser is the OpenAI-compatible server too, so a
+// NaN text must be rewritten there and never reach Ollama's /api/generate.
+describe("rephrasing a non-finite vector when SUMMARIZE_URL is set", () => {
+  let urls: string[];
+  let embeds: string[][];
+  let vectors: (number[] | null)[];
+
+  beforeEach(async () => {
+    urls = [];
+    embeds = [];
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("SUMMARIZE_URL", "http://summarizer.test:5153/v1");
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      urls.push(String(input));
+      const body = JSON.parse(String(init.body));
+      if (String(input).endsWith("/chat/completions"))
+        return Response.json({
+          choices: [{ message: { content: "plain heron words" }, finish_reason: "stop" }],
+        });
+      embeds.push(body.input);
+      if (body.input.length > 1) return Response.json({ error: "the input length exceeds the context length" }, { status: 413 });
+      if (body.input[0] === "odd words") return new Response('{"model":"m","embeddings":[[1e999]]}');
+      return Response.json({ model: "m", embeddings: [[0.5]] });
+    });
+    vi.resetModules();
+    vi.doUnmock("./summarize.js");
+    const ollama = await import("./ollama.js");
+    vectors = await ollama.generateEmbeddings(["odd words", "fine"]);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("embeds the rephrasing from the chat completions endpoint", () => {
+    expect(vectors).toEqual([[0.5], [0.5]]);
+    expect(embeds).toContainEqual(["plain heron words"]);
+  });
+
+  it("asks Ollama to generate nothing", () => {
+    expect(urls).toContain("http://summarizer.test:5153/v1/chat/completions");
+    expect(urls.filter((url) => url.endsWith("/api/generate"))).toEqual([]);
+  });
+});
+
 // Ollama keeps one runner per model file and restarts it for a request that asks
 // for another num_batch, but only once the loaded runner is idle. So a client that
 // sends default options while it keeps bge-m3 busy starves every request that asks

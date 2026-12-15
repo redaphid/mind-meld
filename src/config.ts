@@ -272,6 +272,11 @@ export const config = {
     // reasoning untagged through /api/generate, and neither `think: false`, the
     // /no_think prefix, nor stripThinking removes it.
     summarizeModel: getEnv("SUMMARIZE_MODEL", "qwen3:4b-instruct"),
+    // An OpenAI-compatible base URL ending in /v1 (llama.cpp, llama-swap). Set,
+    // summaries and titles go to its /chat/completions and SUMMARIZE_MODEL names
+    // a model it serves; embeddings stay on OLLAMA_URL. Unset or empty, the
+    // summarizer is Ollama's /api/generate as before.
+    summarizeUrl: getEnv("SUMMARIZE_URL", "").replace(/\/+$/, "") || null,
   },
 
   // Source paths

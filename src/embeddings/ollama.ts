@@ -1,6 +1,6 @@
 import { Ollama } from "ollama";
 import { config } from "../config.js";
-import { shrinkBySummarizing, SUMMARIZE_MODEL } from "./summarize.js";
+import { chatComplete, shrinkBySummarizing, SUMMARIZE_MODEL } from "./summarize.js";
 import { withOllamaGate } from "./ollama-gate.js";
 
 // How long to wait before re-sending a request the upstream refused with 503.
@@ -88,16 +88,21 @@ const fetchWithRetry: typeof fetch = async (input, init) => {
   throw new Error(`${label}: all ${maxRetries} attempts failed`);
 };
 
+const rephrasePrompt = (text: string) => `/no_think
+Rephrase the following text using completely different words and sentence structure while preserving the exact meaning. Use simple, plain language. Do not add any introduction or explanation, just output the rephrased text:
+
+${text}`;
+
 // Rephrase text using completely different wording to avoid triggering NaN bugs
 async function rephraseText(text: string): Promise<string> {
+  if (config.embeddings.summarizeUrl) {
+    return (await chatComplete(rephrasePrompt(text), undefined, "rephrase")).text;
+  }
   const ollama = getOllamaClient();
 
   const response = await ollama.generate({
     model: SUMMARIZE_MODEL,
-    prompt: `/no_think
-Rephrase the following text using completely different words and sentence structure while preserving the exact meaning. Use simple, plain language. Do not add any introduction or explanation, just output the rephrased text:
-
-${text}`,
+    prompt: rephrasePrompt(text),
     stream: false,
     keep_alive: "30m",
   });

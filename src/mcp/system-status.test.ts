@@ -76,7 +76,7 @@ describe('parseGate', () => {
 })
 
 describe('toResidentModels', () => {
-  const configured = { embedding: 'bge-m3', summarize: 'qwen3:4b-instruct' }
+  const configured = { embedding: 'bge-m3', summarize: 'qwen3:4b-instruct', summarizeUrl: null }
 
   it('matches our models regardless of tag on either side', () => {
     const models = toResidentModels(
@@ -94,6 +94,14 @@ describe('toResidentModels', () => {
     const [model] = toResidentModels([{ name: 'llama3:70b', size_vram: 40_000_000_000 }], configured)
     expect(model.ours).toBe(false)
     expect(model.sizeVramBytes).toBe(40_000_000_000)
+  })
+
+  it('does not claim the summarizer model when summaries run on another server', () => {
+    const models = toResidentModels(
+      [{ name: 'bge-m3' }, { name: 'qwen3:4b-instruct' }],
+      { ...configured, summarizeUrl: 'http://127.0.0.1:5153/v1' }
+    )
+    expect(models.map(m => m.ours)).toEqual([true, false])
   })
 
   it('survives an empty or absent model list', () => {

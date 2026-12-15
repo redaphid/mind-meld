@@ -1,21 +1,31 @@
+import { z } from "zod";
 import { config } from "../config.js";
 import { withOllamaGate } from "./ollama-gate.js";
 import { isRepetitionLoop, longestRepeatedRun } from "./repetition-loop.js";
 import { isVerbatimTranscript } from "./verbatim.js";
 
 export const SUMMARIZE_MODEL = config.embeddings.summarizeModel;
+const SUMMARIZE_URL = config.embeddings.summarizeUrl;
+
+type Gate = <T>(fn: () => Promise<T>) => Promise<T>;
+
+// An OpenAI-compatible summarizer is a different server from Ollama. Holding
+// the Ollama slot through a minutes-long summary would park bge-m3 embeds
+// behind work that never touches Ollama, so its calls skip the gate.
+const ungated: Gate = (fn) => fn();
 
 // Fetch with timeout and retry on transient failures
 const fetchWithRetry = async (
   url: string,
   options: RequestInit,
   label: string,
+  gate: Gate = withOllamaGate,
 ): Promise<Response> => {
   const { timeoutMs, maxRetries, retryDelayMs } = config.ollama;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const response = await withOllamaGate(() =>
+      const response = await gate(() =>
         fetch(url, {
           ...options,
           signal: AbortSignal.timeout(timeoutMs),
@@ -193,11 +203,62 @@ class SummaryRejectedError extends Error {
   }
 }
 
+const ChatCompletion = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({ content: z.string() }),
+        finish_reason: z.string().nullable(),
+      }),
+    )
+    .min(1),
+});
+
+// /chat/completions on SUMMARIZE_URL. No truncation check: llama.cpp refuses a
+// prompt that does not fit its window with a 400 rather than cutting it.
+// enable_thinking=false is honored by llama.cpp's qwen3 template (measured: 0
+// reasoning tokens with it, ~75% of output without); `think: false` is not.
+export const chatComplete = async (
+  prompt: string,
+  maxTokens: number | undefined,
+  label: string,
+): Promise<{ text: string; hitTokenCap: boolean }> => {
+  const response = await fetchWithRetry(
+    `${SUMMARIZE_URL}/chat/completions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: SUMMARIZE_MODEL,
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.3,
+        max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    },
+    label,
+    ungated,
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Summarization failed: ${response.status} ${await response.text()}`,
+    );
+  }
+
+  const [choice] = ChatCompletion.parse(await response.json()).choices;
+  return {
+    text: stripThinking(choice.message.content),
+    hitTokenCap: choice.finish_reason === "length",
+  };
+};
+
 const requestGeneration = async (
   prompt: string,
   numPredict: number,
   label: string,
 ): Promise<{ text: string; hitTokenCap: boolean }> => {
+  if (SUMMARIZE_URL) return chatComplete(prompt, numPredict, label);
   const response = await fetchWithRetry(
     `${config.ollama.url}/api/generate`,
     {
@@ -629,6 +690,7 @@ export async function shrinkBySummarizing(text: string): Promise<string> {
 }
 
 export async function ensureSummarizeModel(): Promise<void> {
+  if (SUMMARIZE_URL) return;
   try {
     const response = await fetchWithRetry(
       `${config.ollama.url}/api/show`,

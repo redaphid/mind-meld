@@ -107,6 +107,7 @@ services:
       # summarizing the same sessions with different models.
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
       SUMMARIZE_MODEL: ${SUMMARIZE_MODEL:-qwen3:4b-instruct}
+      SUMMARIZE_URL: ${SUMMARIZE_URL:-}
       MCP_PORT: 3000
       # Reported as `thisMachine` by /logs; without it this falls back to the
       # container id, which tells nobody anything.

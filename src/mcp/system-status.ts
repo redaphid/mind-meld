@@ -130,9 +130,12 @@ type OllamaStatus = {
   models: ResidentModel[]
   vramBytesTotal: number
   // The models this deployment is configured to use, whether or not they are
-  // currently resident.
-  configured: { embedding: string; summarize: string }
+  // currently resident. summarizeUrl is set when summaries run on an
+  // OpenAI-compatible server instead of this Ollama.
+  configured: Configured
 }
+
+type Configured = { embedding: string; summarize: string; summarizeUrl: string | null }
 
 // Ollama reports `name` as `qwen3:4b-instruct`; config may or may not carry the
 // tag. Compared on the bare model name so `bge-m3` matches `bge-m3:latest`.
@@ -142,9 +145,10 @@ const bareName = (n: string) => n.split(':')[0]
 // decides "someone else is holding the card" can be tested without a network.
 export const toResidentModels = (
   psModels: any[],
-  configured: { embedding: string; summarize: string }
+  configured: Configured
 ): ResidentModel[] => {
-  const ours = new Set([bareName(configured.embedding), bareName(configured.summarize)])
+  const ours = new Set([bareName(configured.embedding)])
+  if (!configured.summarizeUrl) ours.add(bareName(configured.summarize))
   return (psModels ?? []).map(m => ({
     name: m.name,
     sizeVramBytes: m.size_vram ?? 0,
@@ -159,6 +163,7 @@ const readOllama = async (): Promise<OllamaStatus> => {
   const configured = {
     embedding: config.embeddings.model,
     summarize: config.embeddings.summarizeModel,
+    summarizeUrl: config.embeddings.summarizeUrl,
   }
   // The gate is probed even when Ollama itself answers nothing, because a shut
   // gate is the most likely reason it answered nothing.

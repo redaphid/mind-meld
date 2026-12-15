@@ -248,6 +248,22 @@ VRAM are even yours: a chat model you do not use sitting in VRAM means someone
 else is competing for the card. ~36 sessions/hour is a realistic ceiling, and
 duplicate work comes straight off it.
 
+Those numbers are for qwen3:4b on Ollama. `SUMMARIZE_URL` moves summaries and
+titles to an OpenAI-compatible server (llama.cpp, llama-swap) while embeddings
+stay on `OLLAMA_URL`. On a large MoE model served that way, a chunk pass measured
+6–7s and a title 2.4s. Three things differ on that path:
+
+- It skips the Ollama gate, because it is a different server. Embeds no longer
+  queue behind a summary.
+- It sends `chat_template_kwargs: {enable_thinking: false}`. llama.cpp's qwen3
+  template honors it and ignores `think: false`. Without it, reasoning tokens
+  were ~75% of the output.
+- An oversized prompt gets a 400, not a silent truncation, so there is no
+  `prompt_eval_count` check.
+
+`MAX_SUMMARIZER_INPUT_CHARS` still sizes chunks for the small model. Raising it
+for a long-context server changes stored chunking and needs a benchmark first.
+
 ### Traps that have cost real time
 
 - `OLLAMA_EMBEDDING_URL` (a second, flash-off Ollama on `:21434`) was removed in
