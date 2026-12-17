@@ -12,12 +12,18 @@ const STOPWORDS = new Set(
   sessions conversation conversations time something someone where whatever etc via per`.split(/\s+/)
 )
 
+// Tokens in text order, duplicates kept so a caller can count term frequency.
 const STEM = 5
 
 const stem = (word: string) => word.slice(0, STEM)
 
-const contentWords = (text: string): string[] =>
-  [...new Set(text.toLowerCase().split(/[^a-z0-9]+/))].filter((w) => w.length >= 3 && !STOPWORDS.has(w))
+export const tokenize = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 3 && !STOPWORDS.has(word))
+
+export const contentWords = (text: string): string[] => [...new Set(tokenize(text))]
 
 // Query words that also appear, stemmed, anywhere in the shown text.
 export const sharedContentWords = (query: string, shown: string): string[] => {
